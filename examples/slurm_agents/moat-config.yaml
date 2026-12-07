@@ -13,6 +13,7 @@ envs:
         home: $WRKDIR/agents-home/
         mountcwd: true
         mounts:
+            - /tmp/moat:/tmp
             - /run/munge
             - /etc/passwd
             - /etc/group

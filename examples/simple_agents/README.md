@@ -153,7 +153,7 @@ has on the host.
 The mount `/tmp/moat:/tmp` makes the host directory `/tmp/moat` the
 container's `/tmp`. Without it the container will only obtain a small
 temporary directory as its `/tmp`, which will be gone when the agent
-exists. The first `moat run` asks whether to create `/tmp/moat` if
+exits. The first `moat run` asks whether to create `/tmp/moat` if
 it does not exist (or start with `moat run -y` to create it without asking).
 
 ### Default command

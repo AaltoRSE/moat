@@ -5,11 +5,12 @@ RHEL 9-based HPC cluster, so that you (or the agent) can submit and monitor
 Slurm jobs from inside the container. It uses the RHEL 9 compatible
 (Rocky Linux 9) container image, stores moat's image cache and the agents'
 fake home in your project directory (`$WRKDIR`), and mounts the host's user
-database and munge socket into the container so that the Slurm client works.
-The agents (`codex`, `claude`, `opencode`, `cline`, `pi`, and `omp`) are
-preinstalled in the image, like in the
-[Simple agents](../simple_agents/README.md) example. The full configuration
-is in [moat-config.yaml](moat-config.yaml).
+database and munge socket into the container so that the Slurm client
+works. The container's `/tmp` is backed by a directory on the host, so
+temporary files survive between runs. The agents (`codex`, `claude`,
+`opencode`, `cline`, `pi`, and `omp`) are preinstalled in the image, like in
+the [Simple agents](../simple_agents/README.md) example. The full
+configuration is in [moat-config.yaml](moat-config.yaml).
 
 ## Motivation
 
@@ -95,6 +96,7 @@ envs:
         home: $WRKDIR/agents-home/
         mountcwd: true
         mounts:
+            - /tmp/moat:/tmp
             - /run/munge
             - /etc/passwd
             - /etc/group
@@ -125,10 +127,11 @@ cd $WRKDIR/my-project
 moat run -n slurm_agents
 ```
 
-The first `moat run` asks whether to create the fake home directory,
-`$WRKDIR/agents-home` — confirm with `y` (or start moat with `moat run -y`
-to create missing directories without asking). The image directory under
-`$WRKDIR/issues/moat/images` is created automatically on first use.
+The first `moat run` asks whether to create the missing mount-source
+directories — the fake home `$WRKDIR/agents-home` and the shared `/tmp/moat`
+— confirm with `y` (or start moat with `moat run -y` to create them without
+asking). The image directory under `$WRKDIR/issues/moat/images` is created
+automatically on first use.
 
 The project directory is mounted at the same path and is your working
 directory. Check that the Slurm client works from inside the container:
@@ -221,6 +224,14 @@ VSCodium are preinstalled, like in the default image.
 > your cluster account. Treat the environment as your own account with full
 > cluster access.
 
+### Shared `/tmp`
+
+The mount `/tmp/moat:/tmp` makes the host directory `/tmp/moat` the
+container's `/tmp`. Without it, `moat run` starts the container with a fresh,
+empty temporary directory as `/tmp`, so temporary files do not survive
+between runs. The first `moat run` asks whether to create `/tmp/moat` if it
+does not exist (or start with `moat run -y` to create it without asking).
+
 ### Working directory mount
 
 `mountcwd: true` (on the environment; the runtime-level default stays
@@ -233,8 +244,8 @@ sees the project at the same absolute path it has on the host.
 > `mountcwd` limits the containment a bit: the container can see and modify
 > everything in the current project directory. That is the point of this
 > example — the agent has to work on the project — but the rest of the host
-> filesystem (apart from the fake home and the three Slurm mounts) stays
-> outside the container.
+> filesystem (apart from the fake home, the Slurm mounts, and the shared
+> `/tmp` directory) stays outside the container.
 
 ### Default command
 
