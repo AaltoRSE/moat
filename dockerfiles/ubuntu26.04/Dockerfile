@@ -97,7 +97,9 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
   rm -rf /var/lib/apt/lists/*
 
 # Add chromium via xtradeb
-RUN add-apt-repository -y ppa:xtradeb/apps && \
+RUN apt-get update && \
+  apt-get install -y software-properties-common \
+  add-apt-repository -y ppa:xtradeb/apps && \
   printf '%s\n' \
   'Package: *' \
   'Pin: release o=LP-PPA-xtradeb-apps' \
