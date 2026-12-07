@@ -98,7 +98,7 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
 
 # Add chromium via xtradeb
 RUN apt-get update && \
-  apt-get install -y software-properties-common \
+  apt-get install -y software-properties-common && \
   add-apt-repository -y ppa:xtradeb/apps && \
   printf '%s\n' \
   'Package: *' \
