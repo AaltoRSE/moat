@@ -6,6 +6,7 @@ envs:
             - $HOME/moat/vscode-projects
             - /run/user/$UID/moat/vscode:/run/user/$UID
             - /run/dbus
+            - /dev/full
             - /tmp/moat:/tmp
     vscodium:
         command: codium --wait $PWD
@@ -14,4 +15,5 @@ envs:
             - $HOME/moat/vscodium-projects
             - /run/user/$UID/moat/vscodium:/run/user/$UID
             - /run/dbus
+            - /dev/full
             - /tmp/moat:/tmp

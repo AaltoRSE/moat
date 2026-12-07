@@ -49,6 +49,7 @@ envs:
             - $HOME/moat/vscode-projects
             - /run/user/$UID/moat/vscode:/run/user/$UID
             - /run/dbus
+            - /dev/full
             - /tmp/moat:/tmp
     vscodium:
         command: codium --wait $PWD
@@ -57,6 +58,7 @@ envs:
             - $HOME/moat/vscodium-projects
             - /run/user/$UID/moat/vscodium:/run/user/$UID
             - /run/dbus
+            - /dev/full
             - /tmp/moat:/tmp
 ```
 
@@ -101,6 +103,7 @@ numeric user ID (the exact rules are documented in
 - `~/moat/vscode-projects` (VSCode) and `~/moat/vscodium-projects` (VSCodium) — one shared project directory per editor, mounted at the same path in every instance. VSCode is single-instance by design: the first launched copy keeps running as a background process, and later copies in the same environment do not start their own process but ask the existing one to open a new window. Because that first process runs in the first container, it can only see that container's mounts, and the workspaces of the other instances are not visible. Keeping all projects in one directory that is mounted in every instance makes every workspace visible to every instance, and new projects can be added without changing the configuration. Each editor gets its own directory, so VSCode and VSCodium instances do not see each other's projects.
 - `/run/user/$UID/moat/vscode:/run/user/$UID` (VSCode) and `/run/user/$UID/moat/vscodium:/run/user/$UID` (VSCodium) — the container's runtime directory, backed by one host directory per editor. The editors keep the sockets they use to find each other in the runtime directory: a newly started instance looks for the socket of the already-running instance there and hands it the "open this folder" request. Because every instance of an editor mounts the same host directory as its runtime directory, the socket is visible to all of them. Each editor gets its own directory, so VSCode and VSCodium instances do not share sockets. The mount sources live under your login session's runtime directory on the host, so moat can create them without administrator rights. Because `/run/user/$UID` is emptied when you log out, the two directories inside it disappear with it, and the next `moat run` asks whether to create them again.
 - `/run/dbus` — the host's D-Bus system socket.
+- `/dev/full` — the host's `/dev/full` device file (writes to it always fail with "no space left on device"). The container's otherwise minimal `/dev` does not include the device, and without the mount the editor can crash when a dialog pops up.
 - `/tmp/moat:/tmp` — the container's `/tmp`, backed by a single host directory. The apptainer runtime otherwise gives each container a private, empty `/tmp`; this mount makes `/tmp` writable and shared by every instance of both editors, so temporary files and sockets created by one instance are visible to the others.
 
 D-Bus is the message bus of the Linux desktop, and graphical applications use it to talk to system services such as desktop notifications and accessibility support. The editors' graphical side needs to reach these services, so the host's D-Bus system socket is mounted into the container. The container's runtime directory is a dedicated directory rather than your real one, so the sockets of your desktop session (Wayland, sound, session D-Bus) stay out of the container.
