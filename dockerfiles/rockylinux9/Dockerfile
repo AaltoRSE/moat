@@ -130,7 +130,7 @@ RUN . /opt/nvm/nvm.sh && npm install -g @openai/codex
 RUN . /opt/nvm/nvm.sh && npm install -g --ignore-scripts @earendil-works/pi-coding-agent
 
 # Install opencode
-RUN . /opt/nvm/nvm.sh && npm install -g @opencode/cli@latest
+RUN . /opt/nvm/nvm.sh && npm install -g @opencode/cli
 
 # Install cline
 RUN . /opt/nvm/nvm.sh && npm install -g cline
