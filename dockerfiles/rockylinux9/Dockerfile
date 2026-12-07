@@ -88,7 +88,7 @@ RUN case "${TARGETARCH:-$(uname -m)}" in \
 
 # Install chromium
 RUN dnf update -y && \
-  dnf install chromium \
+  dnf install -y chromium && \
   dnf clean all
 
 # Install basic command line tools
