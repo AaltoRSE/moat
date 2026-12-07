@@ -6,12 +6,14 @@ ARG TARGETARCH
 
 # Arguments and software versions (an empty version resolves to the latest release on GitHub)
 ARG VSCODIUM_VERSION=""
-ARG CODEX_VERSION=""
 ARG NVM_VERSION=""
 ARG NODE_VERSION=26
 
 # Needed in this stage so the slurm install glob matches the copied debs
 ARG SLURM_VERSION=26.05.4
+
+# Set NPM min-release-age
+ARG NPM_MIN_RELEASE_AGE=3
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -94,27 +96,24 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
   rm -f "./google-chrome-stable_current_${ARCH}.deb" && \
   rm -rf /var/lib/apt/lists/*
 
+# Add chromium via xtradeb
+RUN add-apt-repository -y ppa:xtradeb/apps && \
+  printf '%s\n' \
+  'Package: *' \
+  'Pin: release o=LP-PPA-xtradeb-apps' \
+  'Pin-Priority: 100' \
+  '' \
+  'Package: chromium*' \
+  'Pin: release o=LP-PPA-xtradeb-apps' \
+  'Pin-Priority: 700' >> /etc/apt/preferences.d/chromium-xtradeb \
+  apt-get update && \
+  apt-get install chromium && \
+  rm -rf /var/lib/apt/lists/*
+
 # Install basic command line tools
 RUN apt-get update && \
   apt-get install -y git vim neovim emacs nano bash zsh jq ripgrep ddgr file fd-find less && \
   rm -rf /var/lib/apt/lists/*
-
-# Install codex (release assets use the rust target triple: x86_64 / aarch64)
-RUN case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
-      amd64) CODEX_ARCH="x86_64" ;; \
-      arm64) CODEX_ARCH="aarch64" ;; \
-      *) echo "Unsupported architecture: ${TARGETARCH:-$(dpkg --print-architecture)}" >&2; exit 1 ;; \
-    esac && \
-  if [ -z "${CODEX_VERSION}" ]; then \
-    CODEX_TAG="$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/openai/codex/releases/latest | sed -n 's|.*/tag/||p')" && \
-    CODEX_VERSION="${CODEX_TAG#rust-v}" && \
-    [ -n "${CODEX_VERSION}" ] || { echo "Failed to resolve the latest codex version from GitHub" >&2; exit 1; }; \
-  fi && \
-  wget -q "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-${CODEX_ARCH}-unknown-linux-musl.tar.gz" && \
-  tar -xzf "codex-${CODEX_ARCH}-unknown-linux-musl.tar.gz" -C /usr/local/bin && \
-  mv "/usr/local/bin/codex-${CODEX_ARCH}-unknown-linux-musl" /usr/local/bin/codex && \
-  chmod +x /usr/local/bin/codex && \
-  rm -f "codex-${CODEX_ARCH}-unknown-linux-musl.tar.gz"
 
 # Install claude
 RUN curl -fsSL https://claude.ai/install.sh | bash && \
@@ -140,11 +139,17 @@ RUN mkdir $NVM_DIR && \
 RUN . /opt/nvm/nvm.sh && \
     nvm install ${NODE_VERSION}
 
+# Configure NPM min-release-age
+RUN . /opt/nvm/nvm.sh && npm config set -g min-release-age=${NPM_MIN_RELEASE_AGE}
+
+# Install codex
+RUN . /opt/nvm/nvm.sh && npm install -g @openai/codex
+
 # Install pi.dev
 RUN . /opt/nvm/nvm.sh && npm install -g --ignore-scripts @earendil-works/pi-coding-agent
 
 # Install opencode
-RUN . /opt/nvm/nvm.sh && npm install -g @opencode/cli@latest
+RUN . /opt/nvm/nvm.sh && npm install -g @opencode/cli
 
 # Install cline
 RUN . /opt/nvm/nvm.sh && npm install -g cline
