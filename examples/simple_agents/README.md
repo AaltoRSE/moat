@@ -3,10 +3,11 @@
 This example runs CLI AI coding agents inside a moat environment. The
 environment has a fake home directory that holds the agents' configurations
 and state, and it mounts the current working directory into the container, so
-you can run an agent on whatever project you are standing in. The agents
-(`codex`, `claude`, `opencode`, `cline`, `pi`, and `omp`) are preinstalled in
-the default container image. The full configuration is in
-[moat-config.yaml](moat-config.yaml).
+you can run an agent on whatever project you are standing in. The container's
+`/tmp` is backed by a directory on the host, so temporary files survive
+between runs. The agents (`codex`, `claude`, `opencode`, `cline`, `pi`, and
+`omp`) are preinstalled in the default container image. The full
+configuration is in [moat-config.yaml](moat-config.yaml).
 
 ## Motivation
 
@@ -58,6 +59,8 @@ envs:
         command: bash
         home: $HOME/moat/agents-home
         mountcwd: true
+        mounts:
+            - /tmp/moat:/tmp
 ```
 
 > [!NOTE]
@@ -80,9 +83,10 @@ cd ~/projects/my-project
 moat run -n agents
 ```
 
-The first `moat run` asks whether to create the fake home directory,
-`~/moat/agents-home` — confirm with `y` (or start moat with `moat run -y` to
-create missing directories without asking). The project directory is mounted
+The first `moat run` asks whether to create the missing mount-source
+directories — the fake home `~/moat/agents-home` and the shared `/tmp/moat`
+— confirm with `y` (or start moat with `moat run -y` to create them without
+asking). The project directory is mounted
 at the same path and is your working directory. From the shell you can run
 arbitrary commands: inspect the project, look at an agent's configuration in
 the fake home (e.g. `ls ~/.codex`), or install a missing tool. Exit the
@@ -130,17 +134,27 @@ examples share one setup when you use them together.
 
 ### Working directory mount
 
-The configuration has no explicit mounts. Instead, `mountcwd: true`
-bind-mounts the directory you run `moat run` from into the container and uses
-it as the working directory. That is what lets you work on any project folder
-without changing the configuration, and the agent sees the project at the
-same absolute path it has on the host.
+Apart from the shared `/tmp` (see below), the configuration has no explicit
+project mounts. Instead, `mountcwd: true` bind-mounts the directory you run
+`moat run` from into the container and uses it as the working directory. That
+is what lets you work on any project folder without changing the
+configuration, and the agent sees the project at the same absolute path it
+has on the host.
 
 > [!NOTE]
 > `mountcwd` limits the containment a bit: the container can see and modify
 > everything in the current project directory. That is the point of this
 > example — the agent has to work on the project — but the rest of the host
-> filesystem (apart from the fake home) stays outside the container.
+> filesystem (apart from the fake home and the shared `/tmp` directory) stays
+> outside the container.
+
+### Shared `/tmp`
+
+The mount `/tmp/moat:/tmp` makes the host directory `/tmp/moat` the
+container's `/tmp`. Without it the container will only obtain a small
+temporary directory as its `/tmp`, which will be gone when the agent
+exists. The first `moat run` asks whether to create `/tmp/moat` if
+it does not exist (or start with `moat run -y` to create it without asking).
 
 ### Default command
 

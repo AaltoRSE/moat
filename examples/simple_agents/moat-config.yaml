@@ -3,3 +3,5 @@ envs:
         command: bash
         home: $HOME/moat/agents-home
         mountcwd: true
+        mounts:
+            - /tmp/moat:/tmp
