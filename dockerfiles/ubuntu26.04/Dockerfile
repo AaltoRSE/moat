@@ -107,9 +107,9 @@ RUN apt-get update && \
   '' \
   'Package: chromium*' \
   'Pin: release o=LP-PPA-xtradeb-apps' \
-  'Pin-Priority: 700' >> /etc/apt/preferences.d/chromium-xtradeb \
+  'Pin-Priority: 700' > /etc/apt/preferences.d/chromium-xtradeb && \
   apt-get update && \
-  apt-get install chromium && \
+  apt-get install -y chromium && \
   rm -rf /var/lib/apt/lists/*
 
 # Install basic command line tools
