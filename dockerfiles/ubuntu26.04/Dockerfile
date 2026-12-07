@@ -1,4 +1,4 @@
-FROM ubuntu:26.04
+FROM ubuntu:26.04 AS build
 
 # Target architecture, set automatically by BuildKit for multi-platform builds
 # (falls back to the build host's architecture for a plain `docker build`)
@@ -174,5 +174,12 @@ COPY entrypoint.sh /entrypoint.sh
 
 # Copy slurm binaries
 RUN mkdir -p /opt/slurm-binaries
+
+# Build the final image squashing layers
+FROM ubuntu:26.04
+
+ENV NVM_DIR=/opt/nvm
+
+COPY --from=build / /
 
 ENTRYPOINT [ "/entrypoint.sh" ]
