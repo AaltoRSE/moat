@@ -44,9 +44,14 @@ type DockerRuntimeTestSuite struct {
 //     the repository are printed — two tags for test/example-image and
 //     one for localhost:5000/moat, nothing for repositories containing
 //     "none"; the invocation is not logged.
+//  6. info --format <format>: the security options (docker format) or
+//     the rootless flag (podman format) configured when the executable
+//     was installed are printed; the invocation is not logged.
 //
-// The placeholders <logFile> and <passwdDumpFile> are substituted with the
-// log and dump file paths when the script is written.
+// The placeholders <logFile>, <passwdDumpFile>, <dockerSecurityOptions>,
+// and <podmanRootless> are substituted with the log file path, the dump
+// file path, the canned docker security options, and the canned podman
+// rootless flag when the script is written.
 const fakeDockerScript = `#!/bin/sh
 PATH=/usr/bin:/bin
 export PATH
@@ -93,6 +98,18 @@ if [ "$1" = "pull" ]; then
     esac
 fi
 
+if [ "$1" = "info" ]; then
+    case "$3" in
+    *Host.Security.Rootless*)
+        printf '%s\n' "<podmanRootless>"
+        ;;
+    *SecurityOptions*)
+        printf '%s\n' "<dockerSecurityOptions>"
+        ;;
+    esac
+    exit 0
+fi
+
 # Log the arguments of the invocation, followed by an empty line.
 printf '%s\n' "$@" >> "<logFile>"
 printf '\n' >> "<logFile>"
@@ -118,14 +135,27 @@ func (suite *DockerRuntimeTestSuite) SetupTest() {
 	suite.T().Setenv("HOME", suite.HomeDir)
 	suite.T().Setenv("USER", "moattest")
 
-	// Install a fake docker binary on the PATH.
+	// Install a fake docker binary on the PATH. Its docker info call
+	// reports no rootless security option.
+	suite.LogFile = filepath.Join(suite.T().TempDir(), "docker-args.log")
+	suite.PasswdDumpFile = filepath.Join(suite.T().TempDir(), "docker-passwd.dump")
+	suite.installFakeExecutable("docker", "[name=seccomp,profile=builtin]", "false")
+}
+
+// installFakeExecutable installs a fake docker-compatible executable with
+// the given name in a new directory at the front of the PATH. The
+// executable logs its invocations to the suite log file and dumps
+// bind-mounted passwd files to the suite dump file. Its docker info call
+// reports dockerSecurityOptions as the security options, and its podman
+// info call reports podmanRootless as the rootless flag.
+func (suite *DockerRuntimeTestSuite) installFakeExecutable(name, dockerSecurityOptions, podmanRootless string) {
 	fakeBinDir := suite.T().TempDir()
-	suite.LogFile = filepath.Join(fakeBinDir, "docker-args.log")
-	suite.PasswdDumpFile = filepath.Join(fakeBinDir, "docker-passwd.dump")
 	script := fakeDockerScript
 	script = strings.ReplaceAll(script, "<logFile>", suite.LogFile)
 	script = strings.ReplaceAll(script, "<passwdDumpFile>", suite.PasswdDumpFile)
-	require.NoError(suite.T(), os.WriteFile(filepath.Join(fakeBinDir, "docker"), []byte(script), 0o755))
+	script = strings.ReplaceAll(script, "<dockerSecurityOptions>", dockerSecurityOptions)
+	script = strings.ReplaceAll(script, "<podmanRootless>", podmanRootless)
+	require.NoError(suite.T(), os.WriteFile(filepath.Join(fakeBinDir, name), []byte(script), 0o755))
 	suite.T().Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	// Run the runtime from a dedicated working directory.
@@ -499,18 +529,79 @@ func (suite *DockerRuntimeTestSuite) TestNewRuntimeUsesSpecExecutable() {
 	assert.Equal(suite.T(), "my-docker", runtime.Executable)
 }
 
+// TestNewRuntimeDetectsRootfulDocker tests that a docker executable is
+// not detected as running in rootless mode when its info output reports
+// no rootless security option.
+func (suite *DockerRuntimeTestSuite) TestNewRuntimeDetectsRootfulDocker() {
+	runtime := suite.newRuntime(false)
+
+	// The name contains no "podman", so the executable must not be
+	// detected as a podman variant either.
+	assert.False(suite.T(), runtime.IsPodman)
+	assert.False(suite.T(), runtime.IsRootless)
+}
+
+// TestNewRuntimeDetectsRootlessDocker tests that a docker executable is
+// detected as running in rootless mode when its info output reports the
+// rootless security option.
+func (suite *DockerRuntimeTestSuite) TestNewRuntimeDetectsRootlessDocker() {
+	suite.installFakeExecutable("rootless-docker", "[name=rootless name=seccomp,profile=builtin]", "false")
+
+	runtime := NewDockerRuntimeFromSpec(&types.RuntimeSpec{Type: "docker", Executable: "rootless-docker"})
+
+	// The name contains no "podman", so the executable must not be
+	// detected as a podman variant either.
+	assert.False(suite.T(), runtime.IsPodman)
+	assert.True(suite.T(), runtime.IsRootless)
+}
+
+// TestNewRuntimeDetectsRootlessPodman tests that a podman executable is
+// detected as running in rootless mode when its info output reports the
+// rootless flag as true.
+func (suite *DockerRuntimeTestSuite) TestNewRuntimeDetectsRootlessPodman() {
+	suite.installFakeExecutable("podman", "[name=seccomp,profile=builtin]", "true")
+
+	runtime := NewDockerRuntimeFromSpec(&types.RuntimeSpec{Type: "docker", Executable: "podman"})
+
+	// The podman variant must be detected from the executable's name.
+	assert.True(suite.T(), runtime.IsPodman)
+	assert.True(suite.T(), runtime.IsRootless)
+}
+
+// TestNewRuntimeDetectsRootfulPodman tests that a podman executable is
+// not detected as running in rootless mode when its info output reports
+// the rootless flag as false.
+func (suite *DockerRuntimeTestSuite) TestNewRuntimeDetectsRootfulPodman() {
+	suite.installFakeExecutable("podman", "[name=seccomp,profile=builtin]", "false")
+
+	runtime := NewDockerRuntimeFromSpec(&types.RuntimeSpec{Type: "docker", Executable: "podman"})
+
+	// The podman variant must be detected from the executable's name.
+	assert.True(suite.T(), runtime.IsPodman)
+	assert.False(suite.T(), runtime.IsRootless)
+}
+
+// TestNewRuntimeAssumesRootlessWhenInfoFails tests that the runtime
+// assumes rootless mode when the info call of the executable fails.
+func (suite *DockerRuntimeTestSuite) TestNewRuntimeAssumesRootlessWhenInfoFails() {
+	// Install a fake executable whose info call fails.
+	fakeBinDir := suite.T().TempDir()
+	require.NoError(suite.T(), os.WriteFile(filepath.Join(fakeBinDir, "broken-docker"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
+	suite.T().Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	runtime := NewDockerRuntimeFromSpec(&types.RuntimeSpec{Type: "docker", Executable: "broken-docker"})
+
+	// The kind is still detected from the name: a broken docker must not
+	// be detected as a podman variant.
+	assert.False(suite.T(), runtime.IsPodman)
+	assert.True(suite.T(), runtime.IsRootless)
+}
+
 // TestRunUsesSpecExecutable tests that Run invokes the executable given
 // in the runtime spec instead of the default docker binary.
 func (suite *DockerRuntimeTestSuite) TestRunUsesSpecExecutable() {
 	// Install a fake binary under a custom name on the PATH.
-	fakeBinDir := suite.T().TempDir()
-	customLogFile := filepath.Join(fakeBinDir, "custom-args.log")
-	customPasswdDumpFile := filepath.Join(fakeBinDir, "custom-passwd.dump")
-	script := fakeDockerScript
-	script = strings.ReplaceAll(script, "<logFile>", customLogFile)
-	script = strings.ReplaceAll(script, "<passwdDumpFile>", customPasswdDumpFile)
-	require.NoError(suite.T(), os.WriteFile(filepath.Join(fakeBinDir, "my-docker"), []byte(script), 0o755))
-	suite.T().Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	suite.installFakeExecutable("my-docker", "[name=seccomp,profile=builtin]", "false")
 
 	runtime := NewDockerRuntimeFromSpec(&types.RuntimeSpec{
 		Type:       "docker",
@@ -531,7 +622,7 @@ func (suite *DockerRuntimeTestSuite) TestRunUsesSpecExecutable() {
 	assert.Equal(suite.T(), 0, code)
 
 	// The custom binary must have been invoked with the user command.
-	contents, err := os.ReadFile(customLogFile)
+	contents, err := os.ReadFile(suite.LogFile)
 	require.NoError(suite.T(), err)
 	assert.Contains(suite.T(), string(contents), "echo\nhello")
 }

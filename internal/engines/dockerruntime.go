@@ -14,19 +14,64 @@ import (
 
 // NewDockerRuntimeFromSpec returns a new DockerRuntime built from the
 // given runtime spec. The executable is taken from the spec's Executable
-// setting, falling back to "docker" when the spec does not set it.
+// setting, falling back to "docker" when the spec does not set it. The
+// kind and rootless mode of the executable are detected with
+// [checkExecutable] and recorded in the IsPodman and IsRootless fields.
 func NewDockerRuntimeFromSpec(spec *types.RuntimeSpec) *DockerRuntime {
 	executable := spec.Executable
 	if executable == "" {
 		executable = "docker"
 	}
+	isPodman, isRootless := checkExecutable(executable)
 	return &DockerRuntime{
 		Executable: executable,
+		IsPodman:   isPodman,
+		IsRootless: isRootless,
 		ImageUrl:   spec.ImageUrl,
 		CacheDir:   spec.CacheDir,
 		PassEnv:    spec.PassEnv,
 		MountCWD:   spec.MountCWD,
 	}
+}
+
+// checkExecutable reports whether the given container executable is a
+// podman variant, and whether it runs in rootless mode.
+//
+// The kind of the executable is inferred from its name: an executable
+// whose name contains "podman" is treated as podman. The rootless mode is
+// probed with an info call whose output format depends on the kind: podman
+// reports its rootless flag directly, while docker lists its security
+// options, among which a rootless entry is searched. A failing info call
+// is logged, and the executable is assumed to run in rootless mode.
+func checkExecutable(executable string) (isPodman bool, isRootless bool) {
+	isPodman = strings.Contains(executable, "podman")
+
+	args := []string{"info", "--format", "{{ .SecurityOptions }}"}
+	if isPodman {
+		args = []string{"info", "--format", "{{.Host.Security.Rootless}}"}
+	}
+
+	output, err := utils.RunCapture(utils.RunArgs{
+		Command: executable,
+		Args:    args,
+		Env:     []string{},
+		PassEnv: false,
+	})
+	if err != nil {
+		// The kind is still known from the name; only the rootless mode
+		// could not be determined, and rootless is assumed as the safe
+		// default.
+		log.Error().Err(err).Str("executable", executable).Msg("Unable to determine rootless mode, assuming rootless")
+		return isPodman, true
+	}
+
+	if isPodman {
+		isRootless = strings.TrimSpace(output) == "true"
+	} else {
+		isRootless = strings.Contains(output, "rootless")
+	}
+
+	return isPodman, isRootless
 }
 
 // DockerRuntime is a runtime engine that executes commands inside Docker
@@ -39,6 +84,10 @@ func NewDockerRuntimeFromSpec(spec *types.RuntimeSpec) *DockerRuntime {
 type DockerRuntime struct {
 	// Executable is the command used to invoke docker.
 	Executable string
+	// IsPodman is true when the executable is a podman variant.
+	IsPodman bool
+	// IsRootless is true when the container engine runs in rootless mode.
+	IsRootless bool
 	// ImageUrl is the reference of the container image that is pulled and
 	// executed.
 	ImageUrl string
