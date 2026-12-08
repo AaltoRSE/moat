@@ -106,6 +106,13 @@ RUN curl -fsSL https://claude.ai/install.sh | bash && \
 # Install goose CLI
 RUN curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false GOOSE_BIN_DIR=/usr/local/bin bash
 
+# Add codex to PATH
+ENV PATH="/opt/codex/bin:$PATH"
+
+# Install codex
+RUN curl -fsSL https://chatgpt.com/codex/install.sh | \
+  CODEX_HOME=/opt/codex CODEX_INSTALL_DIR=/opt/codex/bin CODEX_NON_INTERACTIVE=1 bash
+
 # Install nvm (latest version from GitHub when NVM_VERSION is empty)
 ENV NVM_DIR=/opt/nvm
 RUN mkdir $NVM_DIR && \
@@ -122,9 +129,6 @@ RUN . /opt/nvm/nvm.sh && \
 
 # Configure NPM min-release-age
 RUN . /opt/nvm/nvm.sh && npm config set -g min-release-age=${NPM_MIN_RELEASE_AGE}
-
-# Install codex
-RUN . /opt/nvm/nvm.sh && npm install -g @openai/codex
 
 # Install pi.dev
 RUN . /opt/nvm/nvm.sh && npm install -g --ignore-scripts @earendil-works/pi-coding-agent
@@ -160,6 +164,9 @@ RUN mkdir -p /opt/slurm-binaries
 FROM rockylinux:9
 
 ENV NVM_DIR=/opt/nvm
+
+# Add codex to PATH
+ENV PATH="/opt/codex/bin:$PATH"
 
 COPY --from=build / /
 
