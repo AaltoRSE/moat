@@ -112,7 +112,12 @@ func CreateDefaultConfig() *viper.Viper {
 		"defaults.runtimes.docker.passenv":       true,
 		"defaults.runtimes.docker.mountcwd":      false,
 		"defaults.runtime":                       "apptainer",
-		"envs":                                   map[string]types.MoatEnv{},
+		// The envs default must use map[string]any: viper's AllKeys treats
+		// maps of other element types (e.g. map[string]types.MoatEnv) as
+		// leaf values, which makes AllSettings overwrite random parts of
+		// the envs subtree whenever an envs.* key has been overridden,
+		// silently dropping configuration values on write.
+		"envs": map[string]any{},
 	}
 
 	// Resolve the default values against the environment variables on a
@@ -151,12 +156,86 @@ func defaultConfigPath() (string, error) {
 	return filepath.Join(home, ".config", "moat", "moat-config.yaml"), nil
 }
 
-// WriteConfig writes the current viper configuration to the config file.
+// WriteConfig writes the current viper configuration to the configuration
+// file in use. The file is replaced atomically: the marshaled
+// configuration is first written to a temporary file in the same
+// directory, flushed to stable storage, and then renamed over the
+// configuration file, so that readers never observe a partially written
+// file and the contents are durable when the function returns. It returns
+// an error if no configuration file is in use or the write fails.
 func WriteConfig(cfg *viper.Viper) error {
-	err := cfg.WriteConfig()
+	configFile := cfg.ConfigFileUsed()
+	if configFile == "" {
+		return fmt.Errorf("no configuration file in use; cannot write configuration")
+	}
+
+	data, err := yaml.Marshal(cfg.AllSettings())
 	if err != nil {
+		log.Error().Err(err).Msg("Unable to marshal config to YAML")
+		return fmt.Errorf("unable to marshal config to YAML: %v", err)
+	}
+
+	if err := writeFileAtomic(configFile, data); err != nil {
 		log.Error().Msgf("Error writing config: %v", err)
 		return err
+	}
+	return nil
+}
+
+// writeFileAtomic atomically replaces the file at path with data. The data
+// is written to a temporary file in the same directory, flushed to stable
+// storage with a file system sync, and renamed over path, so that readers
+// never observe a partially written file and the contents survive a crash.
+// The permissions of an existing file at path are preserved. It returns an
+// error if any step fails; the file at path is then left untouched.
+func writeFileAtomic(path string, data []byte) (err error) {
+	dir := filepath.Dir(path)
+
+	// Preserve the permissions of an existing file, if any.
+	mode := os.FileMode(0o644)
+	if info, statErr := os.Stat(path); statErr == nil {
+		mode = info.Mode().Perm()
+	}
+
+	tmp, err := os.CreateTemp(dir, ".moat-config-*.yaml.tmp")
+	if err != nil {
+		return fmt.Errorf("failed to create temporary configuration file: %v", err)
+	}
+	tmpName := tmp.Name()
+
+	// Remove the known temporary file on failure; after a successful
+	// rename it no longer exists and the removal is a no-op.
+	defer func() {
+		if err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
+
+	if _, err = tmp.Write(data); err != nil {
+		return fmt.Errorf("failed to write temporary configuration file: %v", err)
+	}
+	if err = tmp.Sync(); err != nil {
+		return fmt.Errorf("failed to flush temporary configuration file: %v", err)
+	}
+	if err = tmp.Close(); err != nil {
+		return fmt.Errorf("failed to close temporary configuration file: %v", err)
+	}
+	if err = os.Chmod(tmpName, mode); err != nil {
+		return fmt.Errorf("failed to set permissions on temporary configuration file: %v", err)
+	}
+	if err = os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("failed to replace configuration file %s: %v", path, err)
+	}
+
+	// Sync the directory so that the rename is durable as well.
+	dirHandle, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("failed to open configuration directory for sync: %v", err)
+	}
+	defer func() { _ = dirHandle.Close() }()
+	if err = dirHandle.Sync(); err != nil {
+		return fmt.Errorf("failed to sync configuration directory: %v", err)
 	}
 	return nil
 }

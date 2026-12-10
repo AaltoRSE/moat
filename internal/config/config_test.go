@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/AaltoRSE/moat/internal/version"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -382,4 +383,157 @@ func TestSetConfigPathSwitchesToOutput(t *testing.T) {
 	contents, err := os.ReadFile(cfgFile)
 	require.NoError(t, err)
 	assert.Equal(t, original, string(contents))
+}
+
+// fixtureMounts holds the original mount lists of the
+// writeConfigFixtureYAML fixture environments.
+var (
+	fixtureTestenv1Mounts = []string{"/tmp/shared:/shared"}
+	fixtureTestenv2Mounts = []string{"/tmp/projects", "/tmp/scratch:/scratch"}
+	fixtureTestenv3Mounts = []string{"/tmp/projects"}
+)
+
+// writeConfigFixtureYAML is the contents of a small example configuration
+// fixture with three environments, each holding several fields, used to
+// verify that WriteConfig persists the complete configuration.
+const writeConfigFixtureYAML = `defaults:
+  runtime: apptainer
+envs:
+  testenv1:
+    command: bash
+    home: $HOME/testenv1/
+    mountcwd: true
+    mounts:
+      - /tmp/shared:/shared
+  testenv2:
+    command: sh
+    home: $HOME/testenv2/
+    mounts:
+      - /tmp/projects
+      - /tmp/scratch:/scratch
+  testenv3:
+    command: zsh
+    home: $HOME/testenv3/
+    mounts:
+      - /tmp/projects
+`
+
+// assertWriteConfigFixtureIntact asserts that the configuration in cfg
+// still holds all original fixture values, with testenv2Mounts and
+// testenv3Mounts as the expected mount lists of the testenv2 and testenv3
+// environments.
+func assertWriteConfigFixtureIntact(t *testing.T, cfg *viper.Viper, testenv2Mounts, testenv3Mounts []string) {
+	t.Helper()
+
+	assert.Equal(t, "apptainer", cfg.GetString("defaults.runtime"))
+	assert.Equal(t, "bash", cfg.GetString("envs.testenv1.command"))
+	assert.Equal(t, "$HOME/testenv1/", cfg.GetString("envs.testenv1.home"))
+	assert.True(t, cfg.GetBool("envs.testenv1.mountcwd"))
+	assert.Equal(t, fixtureTestenv1Mounts, cfg.GetStringSlice("envs.testenv1.mounts"))
+	assert.Equal(t, "sh", cfg.GetString("envs.testenv2.command"))
+	assert.Equal(t, "$HOME/testenv2/", cfg.GetString("envs.testenv2.home"))
+	assert.Equal(t, testenv2Mounts, cfg.GetStringSlice("envs.testenv2.mounts"))
+	assert.Equal(t, "zsh", cfg.GetString("envs.testenv3.command"))
+	assert.Equal(t, "$HOME/testenv3/", cfg.GetString("envs.testenv3.home"))
+	assert.Equal(t, testenv3Mounts, cfg.GetStringSlice("envs.testenv3.mounts"))
+}
+
+// TestWriteConfigAppendPreservesEnvs verifies that repeated appends to
+// environment list keys, each persisted with WriteConfig from a freshly
+// initialized configuration as separate moat processes would do, do not
+// drop any other configuration values. The envs default was previously
+// registered as a typed map, which viper misclassified as a value and
+// which made each write drop a random subset of the envs keys depending
+// on map iteration order; the iteration count makes such a regression
+// reliably visible.
+func TestWriteConfigAppendPreservesEnvs(t *testing.T) {
+	cfgFile := filepath.Join(t.TempDir(), "moat-config.yaml")
+	require.NoError(t, os.WriteFile(cfgFile, []byte(writeConfigFixtureYAML), 0o644))
+
+	testenv2Mounts := append([]string{}, fixtureTestenv2Mounts...)
+	testenv3Mounts := append([]string{}, fixtureTestenv3Mounts...)
+	for i := 0; i < 10; i++ {
+		value := fmt.Sprintf("/tmp/append-%d", i)
+
+		cfg, err := InitConfig(cfgFile)
+		require.NoError(t, err)
+		require.NoError(t, AppendConfig(cfg, "envs.testenv2.mounts", value))
+		require.NoError(t, WriteConfig(cfg))
+		testenv2Mounts = append(testenv2Mounts, value)
+
+		cfg, err = InitConfig(cfgFile)
+		require.NoError(t, err)
+		require.NoError(t, AppendConfig(cfg, "envs.testenv3.mounts", value))
+		require.NoError(t, WriteConfig(cfg))
+		testenv3Mounts = append(testenv3Mounts, value)
+	}
+
+	cfg, err := InitConfig(cfgFile)
+	require.NoError(t, err)
+	assertWriteConfigFixtureIntact(t, cfg, testenv2Mounts, testenv3Mounts)
+}
+
+// TestWriteConfigPrependPreservesEnvs verifies that repeated prepends to
+// an environment list key, each persisted with WriteConfig from a freshly
+// initialized configuration, do not drop any other configuration values.
+func TestWriteConfigPrependPreservesEnvs(t *testing.T) {
+	cfgFile := filepath.Join(t.TempDir(), "moat-config.yaml")
+	require.NoError(t, os.WriteFile(cfgFile, []byte(writeConfigFixtureYAML), 0o644))
+
+	testenv3Mounts := append([]string{}, fixtureTestenv3Mounts...)
+	for i := 0; i < 10; i++ {
+		cfg, err := InitConfig(cfgFile)
+		require.NoError(t, err)
+
+		value := fmt.Sprintf("/tmp/append-%d", i)
+		require.NoError(t, PrependConfig(cfg, "envs.testenv3.mounts", value))
+		require.NoError(t, WriteConfig(cfg))
+		testenv3Mounts = append([]string{value}, testenv3Mounts...)
+	}
+
+	cfg, err := InitConfig(cfgFile)
+	require.NoError(t, err)
+	assertWriteConfigFixtureIntact(t, cfg, fixtureTestenv2Mounts, testenv3Mounts)
+}
+
+// TestWriteConfigAtomicReplace verifies that WriteConfig replaces the
+// configuration file atomically: the file holds the complete configuration
+// after the write, its permissions are preserved, and no temporary files
+// are left behind in the configuration directory.
+func TestWriteConfigAtomicReplace(t *testing.T) {
+	cfgFile := filepath.Join(t.TempDir(), "moat-config.yaml")
+	require.NoError(t, os.WriteFile(cfgFile, []byte(writeConfigFixtureYAML), 0o600))
+
+	cfg, err := InitConfig(cfgFile)
+	require.NoError(t, err)
+	require.NoError(t, AppendConfig(cfg, "envs.testenv2.mounts", "/tmp/append-0"))
+	require.NoError(t, WriteConfig(cfg))
+
+	// The written configuration file must load and hold the appended
+	// value as the last entry of the testenv2 mount list.
+	reloaded, err := InitConfig(cfgFile)
+	require.NoError(t, err)
+	assertWriteConfigFixtureIntact(t, reloaded,
+		append(append([]string{}, fixtureTestenv2Mounts...), "/tmp/append-0"),
+		fixtureTestenv3Mounts)
+
+	// The file permissions must be preserved.
+	info, err := os.Stat(cfgFile)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+
+	// The configuration directory must not contain temporary leftovers.
+	entries, err := os.ReadDir(filepath.Dir(cfgFile))
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "moat-config.yaml", entries[0].Name())
+}
+
+// TestWriteConfigNoConfigFileInUse verifies that WriteConfig returns an
+// error when the configuration is not backed by a configuration file.
+func TestWriteConfigNoConfigFileInUse(t *testing.T) {
+	cfg := CreateDefaultConfig()
+
+	err := WriteConfig(cfg)
+	assert.Error(t, err)
 }
