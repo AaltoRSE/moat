@@ -114,7 +114,7 @@ RUN apt-get update && \
 
 # Install basic command line tools
 RUN apt-get update && \
-  apt-get install -y git vim neovim emacs nano bash zsh jq ripgrep ddgr file fd-find less && \
+  apt-get install -y git vim neovim emacs nano bash zsh jq ripgrep ddgr file fd-find less time && \
   rm -rf /var/lib/apt/lists/*
 
 # Install claude

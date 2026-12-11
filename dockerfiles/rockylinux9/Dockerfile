@@ -93,7 +93,7 @@ RUN dnf update -y && \
 
 # Install basic command line tools
 RUN dnf update -y && \
-  dnf install -y git vim neovim emacs nano bash zsh jq ripgrep ddgr file fd-find less && \
+  dnf install -y git vim neovim emacs nano bash zsh jq ripgrep ddgr file fd-find less time && \
   dnf clean all
 
 # Install claude
